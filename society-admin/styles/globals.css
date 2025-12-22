@@ -1,0 +1,19 @@
+/* styles/globals.css */
+
+.maintenance-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.maintenance-table th,
+.maintenance-table td {
+  border: 1px solid #ccc;   /* cell borders like Excel */
+  padding: 4px 6px;
+  text-align: left;
+}
+
+.maintenance-table thead {
+  background-color: #f5f5f5;
+  font-weight: 600;
+}
