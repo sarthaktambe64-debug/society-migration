@@ -44,19 +44,6 @@ type PaymentHistoryItem = {
   billing_month: string | null;
 };
 
-type ImportedRow = {
-  id: string;
-  txn_date: string;
-  amount: number;
-  narration: string;
-  match_confidence: 'confident' | 'possible' | 'unmatched';
-  match_reason: string | null;
-  matched_flat_id: string | null;
-  matched_invoice_id: string | null;
-  status: 'pending' | 'posted' | 'ignored';
-  flats?: { flatnumber: string; ownername: string } | null;
-};
-
 // ---------- data helpers ----------
 
 async function fetchBillingCycles(): Promise<BillingCycle[]> {
@@ -79,7 +66,7 @@ async function fetchInvoiceRows(billingCycleId: string): Promise<InvoiceRow[]> {
       billing_cycle_id,
       amount_due,
       status,
-      flats (
+      flats:flat_id (
         id,
         flat_number,
         owner_name,
@@ -117,7 +104,9 @@ async function fetchInvoiceRows(billingCycleId: string): Promise<InvoiceRow[]> {
       flat_number: inv.flats.flat_number,
       owner_name: inv.flats.owner_name,
       occupancy_status: inv.flats.occupancy_status,
-      legacy_balance_remaining: Number(inv.flats.legacy_balance_remaining || 0),
+      legacy_balance_remaining: Number(
+        inv.flats.legacy_balance_remaining || 0
+      ),
     };
 
     const invoice: Invoice = {
@@ -125,7 +114,12 @@ async function fetchInvoiceRows(billingCycleId: string): Promise<InvoiceRow[]> {
       flat_id: inv.flat_id,
       billing_cycle_id: inv.billing_cycle_id,
       amount_due: Number(inv.amount_due || 0),
-      status: inv.status,
+      status:
+        paid >= Number(inv.amount_due || 0)
+          ? 'Paid'
+          : paid > 0
+          ? 'Partial'
+          : inv.status,
     };
 
     return {
@@ -135,6 +129,7 @@ async function fetchInvoiceRows(billingCycleId: string): Promise<InvoiceRow[]> {
       due_for_invoice: due,
     };
   });
+
 
   rows.sort((a, b) => a.flat.flat_number.localeCompare(b.flat.flat_number));
   return rows;
@@ -317,9 +312,6 @@ export default function MaintenancePage() {
     return null;
   }
 
-  // NOTE: for now, hardcode societyId once you know it
-  const currentSocietyId = 'YOUR-SOCIETY-ID-HERE'; // TODO replace
-
   return (
     <div style={{ padding: 16, maxWidth: 1100, margin: '0 auto' }}>
       <header
@@ -441,13 +433,6 @@ export default function MaintenancePage() {
           </tbody>
         </table>
       )}
-
-      {/* Bank CSV import panel */}
-      <BankImportPanel
-        societyId={currentSocietyId}
-        billingCycleId={selectedCycle?.id || null}
-        onPosted={reloadRowsForCurrentCycle}
-      />
 
       <MarkPaymentDialog
         open={dialogOpen}
@@ -760,185 +745,6 @@ function PaymentHistoryDialog({
           <button onClick={onClose}>Close</button>
         </div>
       </div>
-    </div>
-  );
-}
-
-// ---------- BankImportPanel ----------
-
-type BankImportPanelProps = {
-  societyId: string;
-  billingCycleId: string | null;
-  onPosted: () => Promise<void> | void;
-};
-
-function BankImportPanel({
-  societyId,
-  billingCycleId,
-  onPosted,
-}: BankImportPanelProps) {
-  const [file, setFile] = useState<File | null>(null);
-  const [rows, setRows] = useState<ImportedRow[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [posting, setPosting] = useState(false);
-
-  const loadRows = async () => {
-    if (!societyId) return;
-    setLoading(true);
-
-    let query = supabase
-      .from('imported_bank_rows')
-      .select(
-        `
-        id,
-        txn_date,
-        amount,
-        narration,
-        match_confidence,
-        match_reason,
-        matched_flat_id,
-        matched_invoice_id,
-        status,
-        flats!imported_bank_rows_matched_flat_id_fkey (
-          flatnumber,
-          ownername
-        )
-      `
-      )
-      .eq('society_id', societyId)
-      .eq('status', 'pending')
-      .order('txn_date', { ascending: true });
-
-    if (billingCycleId) {
-      query = query.eq('billingcycle_id', billingCycleId);
-    }
-
-    const { data, error } = await query;
-    if (!error && data) setRows(data as any);
-    setLoading(false);
-  };
-
-  useEffect(() => {
-    loadRows();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [societyId, billingCycleId]);
-
-  const handleUpload = async () => {
-    if (!file || !societyId) return;
-    const formData = new FormData();
-    formData.append('file', file);
-    const url = `/api/bank/import?societyId=${societyId}${
-      billingCycleId ? `&billingCycleId=${billingCycleId}` : ''
-    }`;
-    const res = await fetch(url, {
-      method: 'POST',
-      body: formData,
-    });
-    if (res.ok) {
-      await loadRows();
-      setFile(null);
-    } else {
-      alert('CSV upload failed');
-    }
-  };
-
-  const handlePostSelected = async () => {
-    const ids = rows
-      .filter((r) => r.status === 'pending' && r.matched_flat_id)
-      .map((r) => r.id);
-    if (!ids.length) {
-      alert('No matched rows to post');
-      return;
-    }
-    setPosting(true);
-    const res = await fetch('/api/bank/post', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rowIds: ids }),
-    });
-    setPosting(false);
-    if (res.ok) {
-      await loadRows();
-      await onPosted();
-    } else {
-      alert('Posting payments failed');
-    }
-  };
-
-  return (
-    <div style={{ marginTop: 32 }}>
-      <h3>Bank CSV import (auto entry)</h3>
-      <p style={{ fontSize: 13 }}>
-        Upload your bank statement CSV. The system will try to match credits to
-        flats and current-month invoices. You can then post all matched rows as
-        payments in one click.
-      </p>
-
-      <div style={{ marginBottom: 8, display: 'flex', gap: 8 }}>
-        <input
-          type="file"
-          accept=".csv"
-          onChange={(e) => setFile(e.target.files?.[0] || null)}
-        />
-        <button onClick={handleUpload} disabled={!file}>
-          Upload CSV
-        </button>
-        <button onClick={loadRows} disabled={loading}>
-          Refresh imported rows
-        </button>
-        <button onClick={handlePostSelected} disabled={posting || !rows.length}>
-          Post matched rows
-        </button>
-      </div>
-
-      {loading && <div>Loading imported rows…</div>}
-
-      {!loading && !rows.length && (
-        <div style={{ fontSize: 13 }}>No pending imported rows.</div>
-      )}
-
-      {!loading && rows.length > 0 && (
-        <table
-          border={1}
-          cellPadding={4}
-          cellSpacing={0}
-          style={{ width: '100%', fontSize: 12, marginTop: 8 }}
-        >
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Amount</th>
-              <th>Narration</th>
-              <th>Match</th>
-              <th>Flat</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  {r.txn_date
-                    ? new Date(r.txn_date).toLocaleDateString('en-IN')
-                    : '-'}
-                </td>
-                <td>₹{r.amount.toFixed(0)}</td>
-                <td>{r.narration}</td>
-                <td>
-                  {r.match_confidence}{' '}
-                  {r.match_reason ? `(${r.match_reason})` : ''}
-                </td>
-                <td>
-                  {r.flats
-                    ? `${r.flats.flatnumber} – ${r.flats.ownername}`
-                    : 'Unmatched'}
-                </td>
-                <td>{r.status}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
     </div>
   );
 }

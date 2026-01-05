@@ -14,8 +14,8 @@ assert SUPABASE_URL and SUPABASE_KEY and SOCIETY_ID, "Missing env vars"
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 # CONFIG: set your first billing month and due date here
-BILLING_MONTH = date(2024, 4, 1)   # Apr 2024
-DUE_DATE = date(2024, 4, 10)       # adjust if needed
+BILLING_MONTH = date(2025, 1, 12)   # Dec 2025
+DUE_DATE = date(2025, 1, 12)       # adjust if needed
 
 def get_society_rates():
     # Fetch your society row to get 1BHK/2BHK rates

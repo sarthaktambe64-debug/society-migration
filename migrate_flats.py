@@ -14,7 +14,7 @@ assert SUPABASE_URL and SUPABASE_KEY and SOCIETY_ID, "Missing env vars"
 
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-MAINT_FILE = "FY-25-Maintenace.xlsx"
+MAINT_FILE = "FY-26-Maintenace.xlsx"
 
 def normalize_flat_type(flat_type_raw: str) -> str:
     if not isinstance(flat_type_raw, str):
