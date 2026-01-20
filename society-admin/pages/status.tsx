@@ -3,6 +3,7 @@
 
 import React, { useState } from "react";
 import { supabase } from "../lib/supabaseClient";
+import { checkStatusSchema, validateInput } from "../lib/validation";
 
 type InvoiceView = {
   billingmonth: string;
@@ -18,6 +19,16 @@ type PaymentView = {
   referencenumber: string | null;
 };
 
+type FlatDetails = {
+  id: string;
+  flat_number: string;
+  owner_name: string;
+  maintenance_due: number;
+  amount_paid: number;
+  total_payable: number;
+  legacy_opening_balance: number;
+};
+
 export default function StatusPage() {
   const [flatNo, setFlatNo] = useState("");
   const [phone, setPhone] = useState("");
@@ -25,6 +36,7 @@ export default function StatusPage() {
   const [error, setError] = useState<string | null>(null);
   const [invoices, setInvoices] = useState<InvoiceView[]>([]);
   const [payments, setPayments] = useState<PaymentView[]>([]);
+  const [flatData, setFlatData] = useState<FlatDetails | null>(null);
 
   const handleCheck = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,21 +44,51 @@ export default function StatusPage() {
     setLoading(true);
     setInvoices([]);
     setPayments([]);
+    setFlatData(null);
 
-  const { data: flats, error: flatErr } = await supabase
-    .from("flats")
-    .select("id")
-    .eq("flat_number", flatNo.trim())
-    .eq("owner_phone", phone.trim());
+    // --- Input Validation ---
+    // OWASP: Validate and sanitize all user inputs
+    const validation = validateInput(checkStatusSchema, { flatNo, phone });
+    if (!validation.success) {
+      setError(validation.error);
+      setLoading(false);
+      return;
+    }
 
-  console.log("flats result", { flats, flatErr });
+    const { data: flats, error: flatErr } = await supabase
+      .from("flats")
+      .select("id, flat_number, owner_name, maintenance_due, amount_paid, total_payable, legacy_opening_balance")
+      .eq("flat_number", validation.data.flatNo)
+      .eq("owner_phone", validation.data.phone);
+
+    console.log("flats result", { flats, flatErr });
 
     if (flatErr || !flats || !flats.length) {
       setError("Flat not found. Check flat number or phone.");
       setLoading(false);
       return;
     }
-    const flatId = flats[0].id;
+    const flat = flats[0];
+    const flatId = flat.id;
+
+    // Set flat details for display
+    setFlatData({
+      id: flat.id,
+      flat_number: flat.flat_number,
+      owner_name: flat.owner_name || '',
+      maintenance_due: Number(flat.maintenance_due || 0),
+      amount_paid: Number(flat.amount_paid || 0),
+      total_payable: Number(flat.total_payable || 0),
+      legacy_opening_balance: Number(flat.legacy_opening_balance || 0)
+    });
+
+    // ... (rest of invoice logic) ...
+    // Inside return JSX (I will need to use multi_replace for this or ensure I capture enough context, 
+    // but here I'm replacing the logic first. I should do the UI separately or grab more context).
+
+    // Actually, let's just make the query change here, and I'll do a separate replace for the UI to be safe.
+    // Waiting... I should probably do it in one go if possible or use multi-replace.
+    // I'll stick to replacing the data fetching part first.
 
     const { data: invoiceRows, error: invErr } = await supabase
       .from("invoices")
@@ -127,6 +169,34 @@ export default function StatusPage() {
       </form>
 
       {error && <p className="error-text">{error}</p>}
+
+      {flatData && (
+        <section className="card">
+          <h2>Flat Details: {flatData.flat_number}</h2>
+          <div className="status-grid">
+            <div className="stat-item">
+              <span className="stat-label">Owner</span>
+              <span className="stat-value">{flatData.owner_name}</span>
+            </div>
+            <div className="stat-item">
+              <span className="stat-label">Opening Bal (FY26)</span>
+              <span className="stat-value">₹ {flatData.legacy_opening_balance.toLocaleString('en-IN')}</span>
+            </div>
+            <div className="stat-item">
+              <span className="stat-label">Maint (Apr-Nov 25)</span>
+              <span className="stat-value">₹ {flatData.maintenance_due.toLocaleString('en-IN')}</span>
+            </div>
+            <div className="stat-item">
+              <span className="stat-label">Amt Paid (FY26)</span>
+              <span className="stat-value">₹ {flatData.amount_paid.toLocaleString('en-IN')}</span>
+            </div>
+            <div className="stat-item highlight">
+              <span className="stat-label">Total Payable</span>
+              <span className="stat-value negative">₹ {flatData.total_payable.toLocaleString('en-IN')}</span>
+            </div>
+          </div>
+        </section>
+      )}
 
       {!!invoices.length && (
         <section className="card">
@@ -278,6 +348,44 @@ export default function StatusPage() {
           padding: 8px 10px;
           border: 1px solid #e5e7eb;
           text-align: left;
+        }
+
+        .status-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 16px;
+          margin-top: 10px;
+        }
+
+        .stat-item {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          padding: 12px;
+          background: white;
+          border: 1px solid #e5e7eb;
+          border-radius: 6px;
+        }
+
+        .stat-item.highlight {
+          background-color: #eff6ff;
+          border-color: #bfdbfe;
+        }
+
+        .stat-label {
+          font-size: 13px;
+          color: #6b7280;
+          font-weight: 500;
+        }
+
+        .stat-value {
+          font-size: 18px;
+          font-weight: 600;
+          color: #1f2937;
+        }
+
+        .stat-value.negative {
+          color: #dc2626;
         }
 
         .status-table th {

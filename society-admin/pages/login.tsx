@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { supabase } from "../lib/supabaseClient";
 import { useRouter } from "next/router";
+import { loginSchema, validateInput } from "../lib/validation";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -16,9 +17,20 @@ export default function LoginPage() {
     e.preventDefault();
     setLoading(true);
     setError(null);
+
+    // --- Input Validation ---
+    // OWASP: Validate inputs client-side for better UX,
+    // and server-side (Supabase) for security.
+    const validation = validateInput(loginSchema, { email, password });
+    if (!validation.success) {
+      setError(validation.error);
+      setLoading(false);
+      return;
+    }
+
     const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
+      email: validation.data.email, // Use validated/sanitized email
+      password: validation.data.password,
     });
     setLoading(false);
     if (error || !data.session) {

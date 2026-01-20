@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../lib/supabaseClient';
 import Link from "next/link";
+import { signupSchema, validateInput } from '../lib/validation';
 
 export default function SignupPage() {
   const router = useRouter();
@@ -14,14 +15,24 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // change this to some strong code and store in NEXT_PUBLIC_ADMIN_SIGNUP_CODE
+  // SECURITY: The signup code should NEVER be NEXT_PUBLIC_ in production.
+  // It's exposed to client anyway for comparison, but ideally this check
+  // should happen on a backend API route.
   const allowedCode = process.env.NEXT_PUBLIC_ADMIN_SIGNUP_CODE;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (!allowedCode || secretCode !== allowedCode) {
+    // --- Input Validation ---
+    // OWASP: Validate all inputs before processing
+    const validation = validateInput(signupSchema, { email, password, secretCode });
+    if (!validation.success) {
+      setError(validation.error);
+      return;
+    }
+
+    if (!allowedCode || validation.data.secretCode !== allowedCode) {
       setError('Invalid admin signup code.');
       return;
     }
@@ -30,7 +41,10 @@ export default function SignupPage() {
 
     // 1) Create auth user
     const { data: signUpData, error: signUpError } =
-      await supabase.auth.signUp({ email, password });
+      await supabase.auth.signUp({
+        email: validation.data.email,
+        password: validation.data.password,
+      });
 
     if (signUpError || !signUpData.user) {
       setLoading(false);
@@ -43,7 +57,7 @@ export default function SignupPage() {
     // 2) Insert into users table with role=admin
     const { error: userError } = await supabase.from('users').insert({
       auth_user_id: authUserId,
-      email,
+      email: validation.data.email,
       role: 'admin',
       flat_id: null,
     });
