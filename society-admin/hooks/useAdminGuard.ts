@@ -26,6 +26,11 @@ export function useAdminGuard() {
         .single();
 
       if (error || userRow?.role !== 'admin') {
+        if (error) {
+          console.error("Admin Guard Error (RLS or Network):", error.message);
+        } else if (userRow?.role !== 'admin') {
+          console.warn("Admin Guard Failed: User is not an admin. Role:", userRow?.role);
+        }
         router.replace('/status'); // or '/login'
         return;
       }

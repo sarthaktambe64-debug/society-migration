@@ -30,19 +30,28 @@ def get_society_rates():
     assert data, "Society not found"
     return data["monthly_rate_1bhk"], data["monthly_rate_2bhk"]
 
-def compute_monthly_amount(flat_type: str, rate_1bhk: float, rate_2bhk: float) -> float:
+def compute_monthly_amount(flat_type: str, rate_1bhk: float, rate_2bhk: float, occupancy_status: str = "Owner") -> float:
+    base_amount = 0.0
     if not flat_type:
-        return 0.0
-    s = flat_type.upper()
-    if "1BHK" in s or "1 BHK" in s:
-        return float(rate_1bhk or 0)
-    if "2BHK" in s or "2 BHK" in s:
-        return float(rate_2bhk or 0)
-    # You can adjust logic for Shops here (e.g., fixed rate or 0)
-    if "SHOP" in s:
-        # For now, treat as 0 or define a custom shop rate later
-        return 0.0
-    return 0.0
+        base_amount = 0.0
+    else:
+        s = flat_type.upper()
+        if "1BHK" in s or "1 BHK" in s:
+            base_amount = float(rate_1bhk or 0)
+        elif "2BHK" in s or "2 BHK" in s:
+            base_amount = float(rate_2bhk or 0)
+        # You can adjust logic for Shops here (e.g., fixed rate or 0)
+        elif "SHOP" in s:
+            # For now, treat as 0 or define a custom shop rate later
+            base_amount = 0.0
+    
+    # Apply Tenant Surcharge (10% extra)
+    # The requirement: "If Occupancy = Tenants, base_amount = base_amount * 10%" 
+    # Interpreted as Adding 10% Non-Occupancy Charge (Total = 110%)
+    if occupancy_status == "Tenant":
+        base_amount = base_amount * 1.10
+        
+    return base_amount
 
 def create_billing_cycle():
     # Check if cycle already exists
@@ -109,9 +118,10 @@ def generate_invoices_for_cycle(cycle_id: str):
             continue  # already has invoice
 
         flat_type = flat.get("flat_type") or ""
+        occupancy_status = flat.get("occupancy_status") or "Owner"
         legacy_balance_remaining = float(flat.get("legacy_balance_remaining") or 0.0)
 
-        amount_due = compute_monthly_amount(flat_type, rate_1bhk, rate_2bhk)
+        amount_due = compute_monthly_amount(flat_type, rate_1bhk, rate_2bhk, occupancy_status)
 
         payload = {
             "billing_cycle_id": cycle_id,

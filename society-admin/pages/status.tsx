@@ -90,50 +90,91 @@ export default function StatusPage() {
     // Waiting... I should probably do it in one go if possible or use multi-replace.
     // I'll stick to replacing the data fetching part first.
 
-    const { data: invoiceRows, error: invErr } = await supabase
+    // --- Dynamic Calculation Logic ---
+    // 1. Fetch ALL invoices for this flat to sum up billing
+    const { data: allInvoices, error: allInvErr } = await supabase
       .from("invoices")
-      .select(
-        "amount_due, opening_balance, closing_balance, created_at"
-      )
-      .eq("flat_id", flatId)
-      .order("created_at", { ascending: false })
-      .limit(6);
+      .select("amount_due, created_at")
+      .eq("flat_id", flatId);
 
-    if (invErr) {
-      setError(invErr.message);
+    if (allInvErr) {
+      setError(allInvErr.message);
       setLoading(false);
       return;
     }
 
+    // 2. Fetch ALL payments for this flat
+    const { data: allPayments, error: allPayErr } = await supabase
+      .from("payments")
+      .select("amount_paid, payment_date")
+      .eq("flat_id", flatId);
+
+    if (allPayErr) {
+      setError(allPayErr.message);
+      setLoading(false);
+      return;
+    }
+
+    // 3. Calculate Totals Live
+    const totalBilled = (allInvoices || []).reduce((sum, inv) => sum + Number(inv.amount_due || 0), 0);
+    const totalPaid = (allPayments || []).reduce((sum, pay) => sum + Number(pay.amount_paid || 0), 0);
+    const legacyOpening = Number(flat.legacy_opening_balance || 0);
+
+    // Formula: (Old Opening) + (All New Bills) - (All Payments)
+    const liveTotalPayable = legacyOpening + totalBilled - totalPaid;
+
+    // Set flat details for display
+    setFlatData({
+      id: flat.id,
+      flat_number: flat.flat_number,
+      owner_name: flat.owner_name || '',
+      maintenance_due: totalBilled, // Showing total billed since migration as "Maintenance Due" (or we could show just current FY)
+      amount_paid: totalPaid,
+      total_payable: liveTotalPayable,
+      legacy_opening_balance: legacyOpening
+    });
+
+    // --- Prepare Views (Limit recent history) ---
+
+    // Recent Invoices (Last 6)
+    // We already fetched all, so we can just sort and slice client-side or re-query if we wanted 'closing_balance' logic.
+    // However, existing invoices table might not have correct 'closing_balance' until we run the rollover script.
+    // For now, let's just show the raw invoice data from the 'allInvoices' fetch, but sorted.
+    // To support 'opening/closing' visualization in the table, we need complex logic or just show the Amount Due.
+    // Let's stick to the existing query for the Table View to keep specific column data if available, 
+    // OR just simpler one. The user's previous code fetched specific columns. Let's re-fetch with limit for the UI table to match schema.
+
+    const { data: invoiceRows } = await supabase
+      .from("invoices")
+      .select("amount_due, opening_balance, closing_balance, created_at")
+      .eq("flat_id", flatId)
+      .order("created_at", { ascending: false })
+      .limit(6);
+
     const invView: InvoiceView[] =
-      invoiceRows?.map((r: any) => ({
+      (invoiceRows || []).map((r: any) => ({
         billingmonth: r.created_at,
         amountdue: Number(r.amount_due || 0),
         openingbalance: Number(r.opening_balance || 0),
         closingbalance:
-          r.closingbalance !== null ? Number(r.closing_balance) : null,
-      })) ?? [];
+          r.closing_balance !== null ? Number(r.closing_balance) : null,
+      }));
 
-    const { data: payRows, error: payErr } = await supabase
+    // Recent Payments (Last 10)
+    const { data: payRows } = await supabase
       .from("payments")
       .select("payment_date, amount_paid, payment_mode, reference_number")
       .eq("flat_id", flatId)
       .order("payment_date", { ascending: false })
       .limit(10);
 
-    if (payErr) {
-      setError(payErr.message);
-      setLoading(false);
-      return;
-    }
-
     const payView: PaymentView[] =
-      payRows?.map((p: any) => ({
+      (payRows || []).map((p: any) => ({
         paymentdate: p.payment_date,
         amountpaid: Number(p.amount_paid || 0),
         paymentmode: p.payment_mode,
         referencenumber: p.reference_number,
-      })) ?? [];
+      }));
 
     setInvoices(invView);
     setPayments(payView);
@@ -183,7 +224,7 @@ export default function StatusPage() {
               <span className="stat-value">₹ {flatData.legacy_opening_balance.toLocaleString('en-IN')}</span>
             </div>
             <div className="stat-item">
-              <span className="stat-label">Maint (Apr-Nov 25)</span>
+              <span className="stat-label">Total Billed</span>
               <span className="stat-value">₹ {flatData.maintenance_due.toLocaleString('en-IN')}</span>
             </div>
             <div className="stat-item">

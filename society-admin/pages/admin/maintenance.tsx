@@ -97,7 +97,7 @@ async function fetchInvoiceRows(billingCycleId: string): Promise<InvoiceRow[]> {
 
   const rows: InvoiceRow[] = invoicesData.map((inv: any) => {
     const paid = paidMap.get(inv.id) || 0;
-    const due = Math.max(Number(inv.amount_due || 0) - paid, 0);
+    const due = Number(inv.amount_due || 0) - paid;
 
     const flat: Flat = {
       id: inv.flats.id,
@@ -118,8 +118,8 @@ async function fetchInvoiceRows(billingCycleId: string): Promise<InvoiceRow[]> {
         paid >= Number(inv.amount_due || 0)
           ? 'Paid'
           : paid > 0
-          ? 'Partial'
-          : inv.status,
+            ? 'Partial'
+            : inv.status,
     };
 
     return {
@@ -628,28 +628,15 @@ function PaymentHistoryDialog({
   useEffect(() => {
     if (!open || !flat) return;
 
-    setLoading(true);
+    const fetchPayments = async () => {
+      setLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('payments')
+          .select('*, invoices!inner(billing_cycles(billing_month))')
+          .eq('flat_id', flat.id)
+          .order('payment_date', { ascending: false });
 
-    supabase
-      .from('payments')
-      .select(
-        `
-        id,
-        amount_paid,
-        payment_date,
-        payment_mode,
-        reference_number,
-        received_by,
-        invoices (
-          billing_cycles (
-            billing_month
-          )
-        )
-      `
-      )
-      .eq('flat_id', flat.id)
-      .order('payment_date', { ascending: false })
-      .then(({ data, error }) => {
         if (error) {
           console.error(error);
           setItems([]);
@@ -665,8 +652,14 @@ function PaymentHistoryDialog({
           }));
           setItems(mapped);
         }
-      })
-      .finally(() => setLoading(false));
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchPayments();
   }, [open, flat]);
 
   if (!open || !flat) return null;
@@ -721,9 +714,9 @@ function PaymentHistoryDialog({
               {items.map((it) => {
                 const monthLabel = it.billing_month
                   ? new Date(it.billing_month).toLocaleString('en-IN', {
-                      month: 'short',
-                      year: 'numeric',
-                    })
+                    month: 'short',
+                    year: 'numeric',
+                  })
                   : '-';
 
                 return (
